@@ -110,7 +110,10 @@ type scriptEditedMsg struct {
 	content string
 	err     error
 }
-type commandEndedMsg struct{ err error }
+type commandEndedMsg struct {
+	ran bool
+	err error
+}
 type commandPlatformMismatchMsg struct {
 	target  string
 	current string
@@ -433,10 +436,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.message = fmt.Sprintf("Downloaded %d newer WebDAV backup(s).", value.pulled)
 		}
 	case connectedMsg:
+		if value.ran {
+			return m, tea.Quit
+		}
 		if value.err != nil {
 			m.message = "Connection ended: " + value.err.Error()
 		}
 	case commandEndedMsg:
+		if value.ran {
+			return m, tea.Quit
+		}
 		if value.err != nil {
 			m.message = m.tr("command_ended") + value.err.Error()
 		}
@@ -1256,14 +1265,14 @@ func (m model) connect(id string) tea.Cmd {
 			command := exec.Command(executable, "telnet", value.Host, port, value.User)
 			script, hasScript := m.initScript(value.InitScriptID)
 			if value.Password == "" && !hasScript {
-				return tea.ExecProcess(command, func(err error) tea.Msg { return connectedMsg{err: err} })
+				return tea.ExecProcess(command, func(err error) tea.Msg { return connectedMsg{ran: true, err: err} })
 			}
 			server, err := startAskpassServer(sessionSecrets{Password: value.Password, Script: script.Content})
 			if err != nil {
 				return func() tea.Msg { return connectedMsg{err: fmt.Errorf("start password helper: %w", err)} }
 			}
 			command.Env = append(os.Environ(), askpassAddressEnv+"="+server.listener.Addr().String(), askpassTokenEnv+"="+server.token)
-			return tea.ExecProcess(command, func(err error) tea.Msg { server.Close(); return connectedMsg{err: err} })
+			return tea.ExecProcess(command, func(err error) tea.Msg { server.Close(); return connectedMsg{ran: true, err: err} })
 		}
 		args := []string{"-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3"}
 		script, hasScript := m.initScript(value.InitScriptID)
@@ -1283,7 +1292,7 @@ func (m model) connect(id string) tea.Cmd {
 		}
 		command := exec.Command("ssh", args...)
 		if value.Password == "" {
-			return tea.ExecProcess(command, func(err error) tea.Msg { return connectedMsg{err: err} })
+			return tea.ExecProcess(command, func(err error) tea.Msg { return connectedMsg{ran: true, err: err} })
 		}
 		server, err := startAskpassServer(sessionSecrets{Password: value.Password})
 		if err != nil {
@@ -1303,7 +1312,7 @@ func (m model) connect(id string) tea.Cmd {
 		)
 		return tea.ExecProcess(command, func(err error) tea.Msg {
 			server.Close()
-			return connectedMsg{err: err}
+			return connectedMsg{ran: true, err: err}
 		})
 	}
 	return nil
@@ -1355,7 +1364,7 @@ func platformName(platform string) string {
 
 func (m model) executeCommandLine(commandLine string) tea.Cmd {
 	return tea.ExecProcess(quickCommandProcess(commandLine), func(err error) tea.Msg {
-		return commandEndedMsg{err: err}
+		return commandEndedMsg{ran: true, err: err}
 	})
 }
 
@@ -1433,7 +1442,10 @@ func posixQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }
 
-type connectedMsg struct{ err error }
+type connectedMsg struct {
+	ran bool
+	err error
+}
 
 func (m model) View() string {
 	if m.screen != menuScreen {
