@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -46,6 +47,37 @@ func TestVaultEncryptionRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLanguageFromLocaleUsesSupportedPrimaryLanguage(t *testing.T) {
+	for _, value := range []struct {
+		locale string
+		want   string
+	}{
+		{locale: "zh-CN", want: "zh"},
+		{locale: "zh_TW.UTF-8", want: "zh"},
+		{locale: "en-US", want: "en"},
+		{locale: "en_GB.UTF-8", want: "en"},
+		{locale: "ja-JP", want: ""},
+	} {
+		if got := languageFromLocale(value.locale); got != value.want {
+			t.Fatalf("languageFromLocale(%q) = %q, want %q", value.locale, got, value.want)
+		}
+	}
+}
+
+func TestConfirmationPromptUsesCurrentLanguage(t *testing.T) {
+	englishAction := translate("en", "clear_locked_vault")
+	if got := confirmationPrompt("en", englishAction); got != englishAction+"? [y/N] " {
+		t.Fatalf("English confirmation prompt = %q", got)
+	}
+	chineseAction := translate("zh", "clear_locked_vault")
+	if got := confirmationPrompt("zh", chineseAction); got != chineseAction+"？[y/N] " {
+		t.Fatalf("Chinese confirmation prompt = %q", got)
+	}
+	if got := translate("zh", "cancelled"); got != "已取消。" {
+		t.Fatalf("Chinese cancellation = %q", got)
+	}
+}
+
 func TestChangeVaultPasswordReencryptsData(t *testing.T) {
 	dir := t.TempDir()
 	oldPassword := []byte("old-password")
@@ -76,6 +108,126 @@ func TestChangeVaultPasswordReencryptsData(t *testing.T) {
 	}
 	if _, err := (&store{vaultPath: s.vaultPath}).unlock(oldPassword); err == nil {
 		t.Fatal("old password unlocked the re-encrypted vault")
+	}
+}
+
+func TestNoPasswordVaultUsesLocalKey(t *testing.T) {
+	dir := t.TempDir()
+	s := &store{dir: dir, vaultPath: filepath.Join(dir, "vault.json"), settingsPath: filepath.Join(dir, "settings.json")}
+	if err := s.initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	want := vaultData{Sessions: []session{{ID: "local-key", Name: "Local key session"}}}
+	if err := s.save(want); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "vault.key")); err != nil {
+		t.Fatalf("local vault key was not created: %v", err)
+	}
+
+	reader := &store{dir: dir, vaultPath: s.vaultPath, settingsPath: s.settingsPath}
+	restored, err := reader.unlock(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(restored.Sessions) != 1 || restored.Sessions[0].ID != want.Sessions[0].ID {
+		t.Fatalf("local key did not unlock vault: %#v", restored)
+	}
+}
+
+func TestChangeVaultPasswordMaintainsLocalKey(t *testing.T) {
+	dir := t.TempDir()
+	password := []byte("vault-password")
+	salt := bytes.Repeat([]byte{4}, 16)
+	s := &store{dir: dir, vaultPath: filepath.Join(dir, "vault.json"), settingsPath: filepath.Join(dir, "settings.json"), key: deriveKey(password, salt), salt: salt, password: true}
+	want := vaultData{Sessions: []session{{ID: "password-change", Name: "Password change session"}}}
+	if err := s.save(want); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.changeVaultPassword(password, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "vault.key")); err != nil {
+		t.Fatalf("local vault key was not created: %v", err)
+	}
+	reader := &store{dir: dir, vaultPath: s.vaultPath, settingsPath: s.settingsPath}
+	if restored, err := reader.unlock(nil); err != nil || len(restored.Sessions) != 1 || restored.Sessions[0].ID != want.Sessions[0].ID {
+		t.Fatalf("no-password vault did not unlock with local key: %#v, %v", restored, err)
+	}
+	if err := s.changeVaultPassword(nil, []byte("new-password")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "vault.key")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("local vault key remained after setting a password: %v", err)
+	}
+	if restored, err := (&store{vaultPath: s.vaultPath}).unlock([]byte("new-password")); err != nil || len(restored.Sessions) != 1 || restored.Sessions[0].ID != want.Sessions[0].ID {
+		t.Fatalf("password-protected vault did not unlock: %#v, %v", restored, err)
+	}
+}
+
+func TestClearDataPreservesInstalledExecutable(t *testing.T) {
+	dir := t.TempDir()
+	s := &store{dir: dir, vaultPath: filepath.Join(dir, "vault.json"), settingsPath: filepath.Join(dir, "settings.json"), keyPath: filepath.Join(dir, "vault.key")}
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	installed := filepath.Join(bin, "ishell.exe")
+	if err := os.WriteFile(installed, []byte("installed executable"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"vault.json", "settings.json", "vault.key", "backup.zip"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "old-backups"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.clearData(); err != nil {
+		t.Fatal(err)
+	}
+	if contents, err := os.ReadFile(installed); err != nil || string(contents) != "installed executable" {
+		t.Fatalf("installed executable was not preserved: %q, %v", contents, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "bin" {
+		t.Fatalf("remaining data directory entries = %#v", entries)
+	}
+}
+
+func TestClearDataRejectsInconsistentPaths(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "keep-me")
+	if err := os.WriteFile(marker, []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &store{dir: dir, vaultPath: filepath.Join(dir, "unexpected.json"), settingsPath: filepath.Join(dir, "settings.json")}
+	if err := s.clearData(); err == nil {
+		t.Fatal("clearData accepted inconsistent paths")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("clearData removed data after rejecting paths: %v", err)
+	}
+}
+
+func TestStoredLanguageUsesOnlyValidSavedLanguage(t *testing.T) {
+	dir := t.TempDir()
+	s := &store{settingsPath: filepath.Join(dir, "settings.json")}
+	if err := os.WriteFile(s.settingsPath, []byte(`{"language":"zh"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.storedLanguage(); got != "zh" {
+		t.Fatalf("storedLanguage = %q, want zh", got)
+	}
+	if err := os.WriteFile(s.settingsPath, []byte(`{"language":"unsupported"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.storedLanguage(); got != "" {
+		t.Fatalf("storedLanguage accepted unsupported language %q", got)
 	}
 }
 

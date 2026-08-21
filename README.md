@@ -50,7 +50,7 @@ macOS/Linux 会将程序复制到 `~/.ishell/bin/ishell`，并把该目录写入
 
 执行 `ishell break` 会强制结束所有 iShell 进程及其 SSH、Telnet 和快捷命令子进程。Windows 上若更新正在等待旧的 `ishell.exe` 退出，断开后更新器会完成替换；随后重新运行 `ishell` 即会使用新版本。
 
-首次启动时可设置 vault 密码。留空时，iShell 会生成随机 key 并存入操作系统凭证存储，本地 vault 仍由 AES-256-GCM 加密。
+首次启动时可设置 vault 密码。留空时，iShell 会生成随机 key 并保存到 `~/.ishell/vault.key`，本地 vault 仍由 AES-256-GCM 加密。
 
 ## 数据与安全
 
@@ -63,7 +63,9 @@ macOS/Linux 会将程序复制到 `~/.ishell/bin/ishell`，并把该目录写入
 vault 使用以下方式保护：
 
 - 设置 vault 密码时，随机 salt 与密码经 Argon2id 派生密钥，再使用 AES-256-GCM 加密本地数据。
-- 未设置 vault 密码时，随机 vault key 保存到系统凭证存储，数据仍由 AES-256-GCM 加密。
+- 未设置 vault 密码时，随机 vault key 保存到 `~/.ishell/vault.key`，数据仍由 AES-256-GCM 加密。该模式方便将应用数据保存在同一目录；如需防止同一用户读取本地文件，请设置 vault 密码。
+
+如果已有 vault 因密码错误、密钥丢失或数据损坏而无法解锁，启动时会显示清除确认。输入 `y` 会清除 `~/.ishell` 中的 vault、设置和备份并创建新的空 vault；已安装的 `~/.ishell/bin/ishell` 会被保留。
 
 `~/.ishell/settings.json` 仅保存备份位置、保留策略和语言设置，不含主机、账号或密码。
 
@@ -154,7 +156,7 @@ WebDAV 使用 Basic Authentication。请优先使用 `https://` 地址，避免�
 默认语言为“自动（跟随系统）”。
 
 - macOS 读取 `AppleLocale`
-- Windows 读取当前 UI language
+- Windows 读取当前系统区域语言
 - Linux 读取 `LANG`、`LC_ALL`、`LC_MESSAGES`
 
 可在“设置”中切换为自动、中文或 English。手动选择优先于系统语言。

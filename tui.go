@@ -838,13 +838,12 @@ func (m model) updateForm(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.formValues[1], m.formValues[4] = "ssh", "22"
 			}
 		} else if m.screen == languageSettingsScreen && m.formField == 0 {
-			switch m.formValues[0] {
-			case "auto":
-				m.formValues[0] = "zh"
-			case "zh":
-				m.formValues[0] = "en"
-			default:
-				m.formValues[0] = "auto"
+			choices := supportedLanguageChoices()
+			for index, language := range choices {
+				if language == m.formValues[0] {
+					m.formValues[0] = choices[(index+1)%len(choices)]
+					break
+				}
 			}
 		} else if m.screen == webDAVSettingsScreen && m.formField == 0 {
 			if m.formValues[0] == "enabled" {
@@ -1131,8 +1130,14 @@ func (m *model) submitForm() tea.Cmd {
 		m.returnToBackupSettings()
 	case languageSettingsScreen:
 		language := m.formValues[0]
-		if language != "auto" && language != "zh" && language != "en" {
-			m.message = "Invalid language."
+		if language != "auto" {
+			if _, found := translations[language]; !found {
+				m.message = m.tr("invalid_language")
+				return nil
+			}
+		}
+		if language == "" {
+			m.message = m.tr("invalid_language")
 			return nil
 		}
 		m.settings.Language = language

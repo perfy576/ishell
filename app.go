@@ -48,16 +48,14 @@ func main() {
 
 	var data vaultData
 	language := systemLanguage()
+	if storedLanguage := s.storedLanguage(); storedLanguage != "" {
+		language = storedLanguage
+	}
 	if !s.exists() {
-		fmt.Println(translate(language, "vault_location") + s.dir)
-		password, err := readPassword(translate(language, "set_vault_password"))
+		data, err = initializeNewVault(s, language)
 		if err != nil {
 			fatal(err)
 		}
-		if err := s.initialize(password); err != nil {
-			fatal(err)
-		}
-		data = vaultData{}
 	} else {
 		contents, err := os.ReadFile(s.vaultPath)
 		if err != nil {
@@ -76,7 +74,17 @@ func main() {
 		}
 		data, err = s.unlock(password)
 		if err != nil {
-			fatal(err)
+			fmt.Fprintln(os.Stderr, "ishell:", translate(language, "vault_unlock_failed")+err.Error())
+			if !confirm(language, translate(language, "clear_locked_vault")) {
+				return
+			}
+			if err := s.clearData(); err != nil {
+				fatal(fmt.Errorf("%s%w", translate(language, "clear_data_failed"), err))
+			}
+			data, err = initializeNewVault(s, language)
+			if err != nil {
+				fatal(err)
+			}
 		}
 	}
 	if migrateLegacyCommandPlatforms(&data) {
@@ -89,11 +97,23 @@ func main() {
 		fatal(err)
 	}
 	if value, err = s.backupIfDue(value, data.WebDAV, data.BackupPassword); err != nil {
-		fmt.Fprintln(os.Stderr, "backup skipped:", err)
+		fmt.Fprintln(os.Stderr, translate(language, "backup_skipped")+err.Error())
 	}
 	if _, err := tea.NewProgram(newModel(s, data, value), tea.WithAltScreen()).Run(); err != nil {
 		fatal(err)
 	}
+}
+
+func initializeNewVault(s *store, language string) (vaultData, error) {
+	fmt.Println(translate(language, "vault_location") + s.dir)
+	password, err := readPassword(translate(language, "set_vault_password"))
+	if err != nil {
+		return vaultData{}, err
+	}
+	if err := s.initialize(password); err != nil {
+		return vaultData{}, err
+	}
+	return vaultData{}, nil
 }
 
 func fatal(err error) {

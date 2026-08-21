@@ -43,7 +43,7 @@ func uninstallExecutable() (string, error) {
 		return "", err
 	}
 	_ = os.Remove(filepath.Dir(target))
-	return "iShell removed from your user PATH.", nil
+	return "uninstalled", nil
 }
 
 func installedExecutablePath() (string, error) {

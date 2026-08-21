@@ -25,7 +25,7 @@ const (
 	keyringUser  = "vault-key"
 )
 
-var appVersion = "1.0.8"
+var appVersion = "1.0.9"
 
 type vaultFile struct {
 	Version    int    `json:"version"`
@@ -118,6 +118,7 @@ type store struct {
 	dir          string
 	vaultPath    string
 	settingsPath string
+	keyPath      string
 	key          []byte
 	password     bool
 	salt         []byte
@@ -129,12 +130,95 @@ func newStore() (*store, error) {
 		return nil, err
 	}
 	dir := filepath.Join(home, ".ishell")
-	return &store{dir: dir, vaultPath: filepath.Join(dir, "vault.json"), settingsPath: filepath.Join(dir, "settings.json")}, nil
+	return &store{dir: dir, vaultPath: filepath.Join(dir, "vault.json"), settingsPath: filepath.Join(dir, "settings.json"), keyPath: filepath.Join(dir, "vault.key")}, nil
 }
 
 func (s *store) exists() bool {
 	_, err := os.Stat(s.vaultPath)
 	return err == nil
+}
+
+func (s *store) clearData() error {
+	if s.dir == "" {
+		return errors.New("iShell data directory is empty")
+	}
+	dir := filepath.Clean(s.dir)
+	if dir == "." || dir == string(filepath.Separator) {
+		return fmt.Errorf("refusing to clear unsafe iShell data directory %q", s.dir)
+	}
+	if filepath.Clean(s.vaultPath) != filepath.Join(dir, "vault.json") || filepath.Clean(s.settingsPath) != filepath.Join(dir, "settings.json") {
+		return errors.New("iShell data paths are inconsistent")
+	}
+	if s.keyPath != "" && filepath.Clean(s.keyPath) != filepath.Join(dir, "vault.key") {
+		return errors.New("iShell local key path is inconsistent")
+	}
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("iShell data directory %q is not a regular directory", dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() == "bin" {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *store) localKeyPath() string {
+	if s.keyPath != "" {
+		return s.keyPath
+	}
+	return filepath.Join(s.dir, "vault.key")
+}
+
+func (s *store) saveLocalVaultKey(key []byte) error {
+	if len(key) != 32 {
+		return errors.New("local vault key is invalid")
+	}
+	return writePrivateFile(s.localKeyPath(), []byte(base64.StdEncoding.EncodeToString(key)))
+}
+
+func (s *store) localVaultKey() ([]byte, error) {
+	encoded, err := os.ReadFile(s.localKeyPath())
+	if err != nil {
+		return nil, fmt.Errorf("read local vault key: %w", err)
+	}
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(encoded)))
+	if err != nil || len(key) != 32 {
+		return nil, errors.New("local vault key is invalid")
+	}
+	return key, nil
+}
+
+func (s *store) noPasswordVaultKey() ([]byte, error) {
+	key, err := s.localVaultKey()
+	if err == nil {
+		return key, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	key, legacyErr := legacySystemKey()
+	if legacyErr != nil {
+		return nil, fmt.Errorf("%v; %w", err, legacyErr)
+	}
+	if err := s.saveLocalVaultKey(key); err != nil {
+		return nil, fmt.Errorf("migrate legacy system vault key to local storage: %w", err)
+	}
+	return key, nil
 }
 
 func (s *store) initialize(password []byte) error {
@@ -153,11 +237,17 @@ func (s *store) initialize(password []byte) error {
 		if _, err := io.ReadFull(rand.Reader, s.key); err != nil {
 			return err
 		}
-		if err := keyring.Set(appName, keyringUser, base64.StdEncoding.EncodeToString(s.key)); err != nil {
-			return fmt.Errorf("no-password mode requires an available system credential store: %w", err)
+		if err := s.saveLocalVaultKey(s.key); err != nil {
+			return fmt.Errorf("store local vault key: %w", err)
 		}
 	}
-	return s.save(vaultData{})
+	if err := s.save(vaultData{}); err != nil {
+		if !s.password {
+			_ = os.Remove(s.localKeyPath())
+		}
+		return err
+	}
+	return nil
 }
 
 func (s *store) unlock(password []byte) (vaultData, error) {
@@ -176,7 +266,7 @@ func (s *store) unlock(password []byte) (vaultData, error) {
 		}
 		key = deriveKey(password, salt)
 	} else {
-		key, err = legacySystemKey()
+		key, err = s.noPasswordVaultKey()
 		if err != nil {
 			return vaultData{}, err
 		}
@@ -240,18 +330,12 @@ func (s *store) changeVaultPassword(currentPassword, newPassword []byte) error {
 	}
 	passwordEnabled := len(newPassword) != 0
 	var newKey []byte
-	var previousStoredKey string
-	var previousStoredKeyErr error
 	if passwordEnabled {
 		newKey = deriveKey(newPassword, newSalt)
 	} else {
 		newKey = make([]byte, 32)
 		if _, err := io.ReadFull(rand.Reader, newKey); err != nil {
 			return err
-		}
-		previousStoredKey, previousStoredKeyErr = keyring.Get(appName, keyringUser)
-		if err := keyring.Set(appName, keyringUser, base64.StdEncoding.EncodeToString(newKey)); err != nil {
-			return fmt.Errorf("set system vault key: %w", err)
 		}
 	}
 	updated, err := encrypt(newKey, newSalt, passwordEnabled, plaintext)
@@ -262,17 +346,35 @@ func (s *store) changeVaultPassword(currentPassword, newPassword []byte) error {
 	if err != nil {
 		return err
 	}
+	var previousLocalKey []byte
+	previousLocalKeyExists := false
+	if !passwordEnabled {
+		previousLocalKey, err = os.ReadFile(s.localKeyPath())
+		if err == nil {
+			previousLocalKeyExists = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("read previous local vault key: %w", err)
+		}
+		if err := s.saveLocalVaultKey(newKey); err != nil {
+			return fmt.Errorf("store local vault key: %w", err)
+		}
+	}
 	if err := writePrivateFile(s.vaultPath, encoded); err != nil {
 		if !passwordEnabled {
-			if previousStoredKeyErr == nil {
-				_ = keyring.Set(appName, keyringUser, previousStoredKey)
+			if previousLocalKeyExists {
+				_ = writePrivateFile(s.localKeyPath(), previousLocalKey)
 			} else {
-				_ = keyring.Delete(appName, keyringUser)
+				_ = os.Remove(s.localKeyPath())
 			}
 		}
 		return err
 	}
 	s.key, s.salt, s.password = newKey, newSalt, passwordEnabled
+	if passwordEnabled {
+		if err := os.Remove(s.localKeyPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("vault password was changed but local vault key could not be removed: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -296,6 +398,21 @@ func (s *store) readSettings() (settings, error) {
 		}
 	}
 	return value, nil
+}
+
+func (s *store) storedLanguage() string {
+	contents, err := os.ReadFile(s.settingsPath)
+	if err != nil {
+		return ""
+	}
+	var value settings
+	if json.Unmarshal(contents, &value) != nil {
+		return ""
+	}
+	if _, found := translations[value.Language]; found {
+		return value.Language
+	}
+	return ""
 }
 
 func (s *store) saveSettings(value settings) error {

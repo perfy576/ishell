@@ -5,7 +5,7 @@ package main
 import "os/exec"
 
 func platformLocale() string {
-	output, err := exec.Command("powershell.exe", "-NoProfile", "-Command", "[cultureinfo]::CurrentUICulture.Name").Output()
+	output, err := exec.Command("powershell.exe", "-NoProfile", "-Command", "[cultureinfo]::CurrentCulture.Name").Output()
 	if err != nil {
 		return ""
 	}

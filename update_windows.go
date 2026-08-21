@@ -33,7 +33,7 @@ func replaceRunningExecutable(staged, target string) (string, error) {
 		os.Remove(scriptPath)
 		return "", err
 	}
-	return "Update downloaded. Run ishell break to disconnect active sessions; the selected executable will be replaced once they exit.", nil
+	return "update_pending", nil
 }
 
 func updateDestination(current string) (string, error) {

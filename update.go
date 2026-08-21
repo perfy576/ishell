@@ -30,19 +30,20 @@ type githubReleaseAsset struct {
 }
 
 func runUpdate() {
+	language := systemLanguage()
 	release, err := latestRelease()
 	if err != nil {
 		fatal(err)
 	}
 	if !isVersionNewer(release.TagName, appVersion) {
-		fmt.Println("iShell is already up to date (v" + appVersion + ").")
+		fmt.Printf(translate(language, "already_up_to_date")+"\n", appVersion)
 		return
 	}
 	asset, checksumAsset, err := releaseAssets(release)
 	if err != nil {
 		fatal(err)
 	}
-	if !confirm("Update iShell from v" + appVersion + " to " + release.TagName) {
+	if !confirm(language, fmt.Sprintf(translate(language, "update_confirm"), appVersion, release.TagName)) {
 		return
 	}
 	archivePath, err := downloadReleaseAsset(asset)
@@ -70,11 +71,11 @@ func runUpdate() {
 	if err != nil {
 		fatal(err)
 	}
-	message, err := replaceRunningExecutable(staged, target)
+	status, err := replaceRunningExecutable(staged, target)
 	if err != nil {
 		fatal(err)
 	}
-	fmt.Println(message)
+	fmt.Println(translate(language, status))
 }
 
 func latestRelease() (githubRelease, error) {

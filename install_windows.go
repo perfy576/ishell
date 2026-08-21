@@ -54,13 +54,13 @@ func uninstallExecutable() (string, error) {
 		if err := scheduleSelfRemoval(target); err != nil {
 			return "", err
 		}
-		return "iShell removed from your user PATH. The installed executable will be deleted after this process exits.", nil
+		return "uninstall_scheduled", nil
 	}
 	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 	_ = os.Remove(filepath.Dir(target))
-	return "iShell removed from your user PATH.", nil
+	return "uninstalled", nil
 }
 
 func scheduleSelfRemoval(target string) error {

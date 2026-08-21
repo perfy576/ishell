@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -51,7 +52,8 @@ var supplementalTranslations = map[string]map[string]string{
 		"restore_password":               "Backup password",
 		"restore_source":                 "Backup zip or vault.json",
 		"delete_command_group_not_empty": "Delete the command group's commands and subgroups first.",
-		"set_vault_password":             "Set a vault password (leave blank to use the system credential store): ",
+		"set_vault_password":             "Set a vault password (leave blank to store a local vault key): ",
+		"clear_locked_vault":             "Clear all iShell data, including backups, and create a new vault",
 		"migrate_vault_password":         "Set a vault password to migrate the legacy vault: ",
 		"cloud_backup_help":              "Enter restore  |  d delete  |  Esc back",
 		"backup_password":                "Backup password",
@@ -62,10 +64,26 @@ var supplementalTranslations = map[string]map[string]string{
 		"delete_help":                    "Enter/y delete  |  Esc/n cancel",
 		"change_vault_password":          "Change vault password",
 		"current_vault_password":         "Current vault password",
-		"new_vault_password":             "New vault password (empty uses system credential store)",
+		"new_vault_password":             "New vault password (empty stores a local vault key)",
 		"confirm_vault_password":         "Confirm new vault password",
 		"vault_password_mismatch":        "New vault passwords do not match.",
 		"vault_password_changed":         "Vault password changed.",
+		"confirmation_prompt":            "%s? [y/N] ",
+		"cancelled":                      "Cancelled.",
+		"install_confirm":                "Install iShell to your user PATH",
+		"installed_at":                   "iShell installed at %s",
+		"open_new_terminal":              "Open a new terminal and run %s.",
+		"uninstall_confirm":              "Remove iShell from your user PATH",
+		"uninstall_scheduled":            "iShell was removed from your user PATH. The installed executable will be deleted after this process exits.",
+		"uninstalled":                    "iShell was removed from your user PATH.",
+		"already_up_to_date":             "iShell is already up to date (v%s).",
+		"update_confirm":                 "Update iShell from v%s to %s",
+		"update_pending":                 "Update downloaded. Run ishell break to disconnect active sessions; the selected executable will be replaced once they exit.",
+		"updated_restart":                "iShell updated. Restart it to use the new version.",
+		"backup_skipped":                 "Backup skipped: ",
+		"vault_unlock_failed":            "Could not unlock vault: ",
+		"clear_data_failed":              "Could not clear iShell data: ",
+		"invalid_language":               "Invalid language.",
 	},
 	"zh": {
 		"cancel":                         "\u53d6\u6d88",
@@ -86,7 +104,8 @@ var supplementalTranslations = map[string]map[string]string{
 		"restore_password":               "\u5907\u4efd\u5bc6\u7801",
 		"restore_source":                 "\u5907\u4efd zip \u6216 vault.json",
 		"delete_command_group_not_empty": "\u8bf7\u5148\u5220\u9664\u8be5\u5206\u7ec4\u4e2d\u7684\u5feb\u6377\u547d\u4ee4\u548c\u5b50\u5206\u7ec4\u3002",
-		"set_vault_password":             "\u8bbe\u7f6e vault \u5bc6\u7801\uff08\u7559\u7a7a\u5219\u4f7f\u7528\u7cfb\u7edf\u51ed\u8bc1\u5b58\u50a8\uff09\uff1a",
+		"set_vault_password":             "\u8bbe\u7f6e vault \u5bc6\u7801\uff08\u7559\u7a7a\u5219\u5c06\u5bc6\u94a5\u4fdd\u5b58\u5728\u672c\u5730\u6570\u636e\u76ee\u5f55\uff09\uff1a",
+		"clear_locked_vault":             "\u6e05\u9664\u5168\u90e8 iShell \u6570\u636e\uff08\u5305\u542b\u5907\u4efd\uff09\u5e76\u521b\u5efa\u65b0 vault",
 		"migrate_vault_password":         "\u8bbe\u7f6e vault \u5bc6\u7801\u4ee5\u8fc1\u79fb\u65e7 vault\uff1a",
 		"cloud_backup_help":              "Enter \u6062\u590d  |  d \u5220\u9664  |  Esc \u8fd4\u56de",
 		"backup_password":                "\u5907\u4efd\u5bc6\u7801",
@@ -97,27 +116,76 @@ var supplementalTranslations = map[string]map[string]string{
 		"delete_help":                    "Enter/y \u5220\u9664  |  Esc/n \u53d6\u6d88",
 		"change_vault_password":          "\u4fee\u6539 vault \u5bc6\u7801",
 		"current_vault_password":         "\u5f53\u524d vault \u5bc6\u7801",
-		"new_vault_password":             "\u65b0 vault \u5bc6\u7801\uff08\u7559\u7a7a\u4f7f\u7528\u7cfb\u7edf\u51ed\u8bc1\u5b58\u50a8\uff09",
+		"new_vault_password":             "\u65b0 vault \u5bc6\u7801\uff08\u7559\u7a7a\u5219\u4f7f\u7528\u672c\u5730\u5bc6\u94a5\uff09",
 		"confirm_vault_password":         "\u786e\u8ba4\u65b0 vault \u5bc6\u7801",
 		"vault_password_mismatch":        "\u65b0 vault \u5bc6\u7801\u4e0d\u4e00\u81f4\u3002",
 		"vault_password_changed":         "Vault \u5bc6\u7801\u5df2\u4fee\u6539\u3002",
+		"confirmation_prompt":            "%s\uff1f[y/N] ",
+		"cancelled":                      "\u5df2\u53d6\u6d88\u3002",
+		"install_confirm":                "\u5c06 iShell \u5b89\u88c5\u5230\u5f53\u524d\u7528\u6237\u7684 PATH",
+		"installed_at":                   "iShell \u5df2\u5b89\u88c5\u5230 %s",
+		"open_new_terminal":              "\u6253\u5f00\u65b0\u7ec8\u7aef\u540e\u8fd0\u884c %s\u3002",
+		"uninstall_confirm":              "\u4ece\u5f53\u524d\u7528\u6237\u7684 PATH \u4e2d\u79fb\u9664 iShell",
+		"uninstall_scheduled":            "iShell \u5df2\u4ece\u7528\u6237 PATH \u4e2d\u79fb\u9664\u3002\u5f53\u524d\u8fdb\u7a0b\u9000\u51fa\u540e\uff0c\u5df2\u5b89\u88c5\u7684\u53ef\u6267\u884c\u6587\u4ef6\u5c06\u88ab\u5220\u9664\u3002",
+		"uninstalled":                    "iShell \u5df2\u4ece\u7528\u6237 PATH \u4e2d\u79fb\u9664\u3002",
+		"already_up_to_date":             "iShell \u5df2\u662f\u6700\u65b0\u7248\u672c\uff08v%s\uff09\u3002",
+		"update_confirm":                 "\u5c06 iShell \u4ece v%s \u66f4\u65b0\u5230 %s",
+		"update_pending":                 "\u5df2\u4e0b\u8f7d\u66f4\u65b0\u3002\u8fd0\u884c ishell break \u65ad\u5f00\u6d3b\u8dc3\u4f1a\u8bdd\uff1b\u9009\u5b9a\u7684\u53ef\u6267\u884c\u6587\u4ef6\u5c06\u5728\u5176\u9000\u51fa\u540e\u66ff\u6362\u3002",
+		"updated_restart":                "iShell \u5df2\u66f4\u65b0\u3002\u91cd\u542f\u540e\u5373\u53ef\u4f7f\u7528\u65b0\u7248\u672c\u3002",
+		"backup_skipped":                 "\u5df2\u8df3\u8fc7\u5907\u4efd\uff1a",
+		"vault_unlock_failed":            "\u65e0\u6cd5\u89e3\u9501 vault\uff1a",
+		"clear_data_failed":              "\u65e0\u6cd5\u6e05\u9664 iShell \u6570\u636e\uff1a",
+		"invalid_language":               "\u65e0\u6548\u7684\u8bed\u8a00\u3002",
 	},
 }
 
 var detectedSystemLanguage = sync.OnceValue(func() string {
-	locale := strings.ToLower(platformLocale() + " " + os.Getenv("LC_ALL") + " " + os.Getenv("LC_MESSAGES") + " " + os.Getenv("LANG"))
-	if strings.Contains(locale, "zh") {
-		return "zh"
+	for _, locale := range []string{platformLocale(), os.Getenv("LC_ALL"), os.Getenv("LC_MESSAGES"), os.Getenv("LANG")} {
+		if language := languageFromLocale(locale); language != "" {
+			return language
+		}
 	}
 	return "en"
 })
+
+func languageFromLocale(locale string) string {
+	value := strings.ToLower(strings.TrimSpace(locale))
+	if value == "" {
+		return ""
+	}
+	value = strings.SplitN(value, ".", 2)[0]
+	value = strings.ReplaceAll(value, "_", "-")
+	language, _, _ := strings.Cut(value, "-")
+	if _, found := translations[language]; found {
+		return language
+	}
+	return ""
+}
+
+func supportedLanguageChoices() []string {
+	choices := []string{"auto"}
+	seen := map[string]bool{"auto": true}
+	for _, language := range []string{"zh", "en"} {
+		if _, found := translations[language]; found {
+			choices, seen[language] = append(choices, language), true
+		}
+	}
+	var additional []string
+	for language := range translations {
+		if !seen[language] {
+			additional = append(additional, language)
+		}
+	}
+	sort.Strings(additional)
+	return append(choices, additional...)
+}
 
 func systemLanguage() string {
 	return detectedSystemLanguage()
 }
 
 func (m model) language() string {
-	if m.settings.Language == "zh" || m.settings.Language == "en" {
+	if _, found := translations[m.settings.Language]; found {
 		return m.settings.Language
 	}
 	return systemLanguage()

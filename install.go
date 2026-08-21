@@ -9,34 +9,40 @@ import (
 )
 
 func runInstall() {
-	if !confirm("Install iShell to your user PATH") {
+	language := systemLanguage()
+	if !confirm(language, translate(language, "install_confirm")) {
 		return
 	}
 	path, err := installExecutable()
 	if err != nil {
 		fatal(err)
 	}
-	fmt.Println("iShell installed at " + path)
-	fmt.Println("Open a new terminal and run " + filepath.Base(path) + ".")
+	fmt.Printf(translate(language, "installed_at")+"\n", path)
+	fmt.Printf(translate(language, "open_new_terminal")+"\n", filepath.Base(path))
 }
 
 func runUninstall() {
-	if !confirm("Remove iShell from your user PATH") {
+	language := systemLanguage()
+	if !confirm(language, translate(language, "uninstall_confirm")) {
 		return
 	}
-	message, err := uninstallExecutable()
+	status, err := uninstallExecutable()
 	if err != nil {
 		fatal(err)
 	}
-	fmt.Println(message)
+	fmt.Println(translate(language, status))
 }
 
-func confirm(action string) bool {
+func confirmationPrompt(language, action string) string {
+	return fmt.Sprintf(translate(language, "confirmation_prompt"), action)
+}
+
+func confirm(language, action string) bool {
 	reader := bufio.NewReader(os.Stdin)
-	fmt.Fprintf(os.Stderr, "%s? [y/N] ", action)
+	fmt.Fprint(os.Stderr, confirmationPrompt(language, action))
 	answer, err := reader.ReadString('\n')
 	if err != nil || !strings.EqualFold(strings.TrimSpace(answer), "y") {
-		fmt.Fprintln(os.Stderr, "Cancelled.")
+		fmt.Fprintln(os.Stderr, translate(language, "cancelled"))
 		return false
 	}
 	return true

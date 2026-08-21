@@ -11,7 +11,7 @@ func replaceRunningExecutable(staged, target string) (string, error) {
 	if err := os.Rename(staged, target); err != nil {
 		return "", err
 	}
-	return "iShell updated. Restart it to use the new version.", nil
+	return "updated_restart", nil
 }
 
 func updateDestination(current string) (string, error) {
