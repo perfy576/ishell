@@ -83,6 +83,7 @@ type model struct {
 	message               string
 	pending               menuRow
 	editing               menuRow
+	selectedSSH           *session
 	scriptEditingID       string
 	returnToSession       bool
 	sessionFormValues     []string
@@ -601,7 +602,15 @@ func (m model) activateMenuRow(row menuRow) (tea.Model, tea.Cmd) {
 		m.groupStack = append(m.groupStack, row.id)
 		m.cursor = 0
 	case sessionRow:
-		return m, m.connect(row.id)
+		for _, value := range m.data.Sessions {
+			if value.ID == row.id {
+				if value.Protocol == "telnet" {
+					return m, m.connectTelnet(value)
+				}
+				m.selectedSSH = &value
+				return m, tea.Quit
+			}
+		}
 	case commandGroupRow:
 		m.commandGroupStack = append(m.commandGroupStack, row.id)
 		m.cursor = 0
@@ -1231,78 +1240,26 @@ func (m model) commandNameInUse(parentID, name, ignoreID string) bool {
 	return false
 }
 
-func (m model) connect(id string) tea.Cmd {
-	for _, value := range m.data.Sessions {
-		if value.ID != id {
-			continue
-		}
-		protocol := value.Protocol
-		if protocol == "" {
-			protocol = "ssh"
-		}
-		if protocol == "telnet" {
-			port := value.Port
-			if port == "" {
-				port = "23"
-			}
-			executable, err := os.Executable()
-			if err != nil {
-				return func() tea.Msg { return connectedMsg{err: fmt.Errorf("find ishell executable: %w", err)} }
-			}
-			command := exec.Command(executable, "telnet", value.Host, port, value.User)
-			script, hasScript := m.initScript(value.InitScriptID)
-			if value.Password == "" && !hasScript {
-				return tea.ExecProcess(command, func(err error) tea.Msg { return connectedMsg{ran: true, err: err} })
-			}
-			server, err := startAskpassServer(sessionSecrets{Password: value.Password, Script: script.Content})
-			if err != nil {
-				return func() tea.Msg { return connectedMsg{err: fmt.Errorf("start password helper: %w", err)} }
-			}
-			command.Env = append(os.Environ(), askpassAddressEnv+"="+server.listener.Addr().String(), askpassTokenEnv+"="+server.token)
-			return tea.ExecProcess(command, func(err error) tea.Msg { server.Close(); return connectedMsg{ran: true, err: err} })
-		}
-		args := []string{"-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3"}
-		script, hasScript := m.initScript(value.InitScriptID)
-		if hasScript {
-			args = append(args, "-tt")
-		}
-		if value.Port != "" && value.Port != "22" {
-			args = append(args, "-p", value.Port)
-		}
-		target := value.Host
-		if value.User != "" {
-			target = value.User + "@" + target
-		}
-		args = append(args, target)
-		if hasScript {
-			args = append(args, remoteInitCommand(script))
-		}
-		command := exec.Command("ssh", args...)
-		if value.Password == "" {
-			return tea.ExecProcess(command, func(err error) tea.Msg { return connectedMsg{ran: true, err: err} })
-		}
-		server, err := startAskpassServer(sessionSecrets{Password: value.Password})
-		if err != nil {
-			return func() tea.Msg { return connectedMsg{err: fmt.Errorf("start password helper: %w", err)} }
-		}
-		executable, err := os.Executable()
-		if err != nil {
-			server.Close()
-			return func() tea.Msg { return connectedMsg{err: fmt.Errorf("find ishell executable: %w", err)} }
-		}
-		command.Env = append(os.Environ(),
-			"SSH_ASKPASS="+executable,
-			"SSH_ASKPASS_REQUIRE=force",
-			"DISPLAY=ishell:0",
-			askpassAddressEnv+"="+server.listener.Addr().String(),
-			askpassTokenEnv+"="+server.token,
-		)
-		return tea.ExecProcess(command, func(err error) tea.Msg {
-			server.Close()
-			return connectedMsg{ran: true, err: err}
-		})
+func (m model) connectTelnet(value session) tea.Cmd {
+	port := value.Port
+	if port == "" {
+		port = "23"
 	}
-	return nil
+	executable, err := os.Executable()
+	if err != nil {
+		return func() tea.Msg { return connectedMsg{err: fmt.Errorf("find ishell executable: %w", err)} }
+	}
+	command := exec.Command(executable, "telnet", value.Host, port, value.User)
+	script, hasScript := m.initScript(value.InitScriptID)
+	if value.Password == "" && !hasScript {
+		return tea.ExecProcess(command, func(err error) tea.Msg { return connectedMsg{ran: true, err: err} })
+	}
+	server, err := startAskpassServer(sessionSecrets{Password: value.Password, Script: script.Content})
+	if err != nil {
+		return func() tea.Msg { return connectedMsg{err: fmt.Errorf("start password helper: %w", err)} }
+	}
+	command.Env = append(os.Environ(), askpassAddressEnv+"="+server.listener.Addr().String(), askpassTokenEnv+"="+server.token)
+	return tea.ExecProcess(command, func(err error) tea.Msg { server.Close(); return connectedMsg{ran: true, err: err} })
 }
 
 func (m *model) startCommand(id string) tea.Cmd {

@@ -99,8 +99,17 @@ func main() {
 	if value, err = s.backupIfDue(value, data.WebDAV, data.BackupPassword); err != nil {
 		fmt.Fprintln(os.Stderr, translate(language, "backup_skipped")+err.Error())
 	}
-	if _, err := tea.NewProgram(newModel(s, data, value), tea.WithAltScreen()).Run(); err != nil {
+	result, err := tea.NewProgram(newModel(s, data, value), tea.WithAltScreen()).Run()
+	if err != nil {
 		fatal(err)
+	}
+	// SSH owns the console until iShell exits. Finish shutting down the menu's
+	// input reader and restoring its terminal modes before starting OpenSSH.
+	m := result.(model)
+	if m.selectedSSH != nil {
+		if err := m.runSSH(*m.selectedSSH); err != nil {
+			fatal(err)
+		}
 	}
 }
 
