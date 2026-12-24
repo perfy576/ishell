@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -558,9 +559,10 @@ func (m model) updateMenu(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		moved, err := m.moveRow(rows[m.cursor], direction)
 		if err != nil {
-			m.message = "Save failed: " + err.Error()
+			m.message = m.tr("save_failed") + err.Error()
 		} else if moved {
 			m.cursor += direction
+			m.message = ""
 		}
 	case "esc", "backspace":
 		if m.mode == commandMode {
@@ -728,69 +730,49 @@ func (m *model) openEdit(row menuRow) {
 }
 
 func (m *model) moveRow(row menuRow, direction int) (bool, error) {
-	moved := false
+	next := m.data
+	var moved bool
 	switch row.kind {
 	case groupRow:
-		for index, value := range m.data.Groups {
-			if value.ID != row.id {
-				continue
-			}
-			for other := index + direction; other >= 0 && other < len(m.data.Groups); other += direction {
-				if m.data.Groups[other].ParentID == value.ParentID {
-					m.data.Groups[index], m.data.Groups[other] = m.data.Groups[other], m.data.Groups[index]
-					moved = true
-				}
-				break
-			}
-			break
-		}
+		next.Groups, moved = moveSibling(next.Groups, row.id, direction, func(g group) (string, string) { return g.ID, g.ParentID })
 	case sessionRow:
-		for index, value := range m.data.Sessions {
-			if value.ID != row.id {
-				continue
-			}
-			for other := index + direction; other >= 0 && other < len(m.data.Sessions); other += direction {
-				if m.data.Sessions[other].GroupID == value.GroupID {
-					m.data.Sessions[index], m.data.Sessions[other] = m.data.Sessions[other], m.data.Sessions[index]
-					moved = true
-				}
-				break
-			}
-			break
-		}
+		next.Sessions, moved = moveSibling(next.Sessions, row.id, direction, func(s session) (string, string) { return s.ID, s.GroupID })
 	case commandGroupRow:
-		for index, value := range m.data.CommandGroups {
-			if value.ID != row.id {
-				continue
-			}
-			for other := index + direction; other >= 0 && other < len(m.data.CommandGroups); other += direction {
-				if m.data.CommandGroups[other].ParentID == value.ParentID {
-					m.data.CommandGroups[index], m.data.CommandGroups[other] = m.data.CommandGroups[other], m.data.CommandGroups[index]
-					moved = true
-				}
-				break
-			}
-			break
-		}
+		next.CommandGroups, moved = moveSibling(next.CommandGroups, row.id, direction, func(g commandGroup) (string, string) { return g.ID, g.ParentID })
 	case commandRow:
-		for index, value := range m.data.Commands {
-			if value.ID != row.id {
-				continue
-			}
-			for other := index + direction; other >= 0 && other < len(m.data.Commands); other += direction {
-				if m.data.Commands[other].GroupID == value.GroupID {
-					m.data.Commands[index], m.data.Commands[other] = m.data.Commands[other], m.data.Commands[index]
-					moved = true
-				}
-				break
-			}
-			break
-		}
+		next.Commands, moved = moveSibling(next.Commands, row.id, direction, func(c quickCommand) (string, string) { return c.ID, c.GroupID })
 	}
 	if !moved {
 		return false, nil
 	}
-	return true, m.store.save(m.data)
+	if err := m.store.save(next); err != nil {
+		return false, err
+	}
+	m.data = next
+	return true, nil
+}
+
+// The vault interleaves items from different groups. Only the next sibling
+// in the requested direction is adjacent in the menu.
+func moveSibling[T any](items []T, id string, direction int, ids func(T) (id, parent string)) ([]T, bool) {
+	if direction != -1 && direction != 1 {
+		return items, false
+	}
+	for i, item := range items {
+		current, parent := ids(item)
+		if current != id {
+			continue
+		}
+		for j := i + direction; j >= 0 && j < len(items); j += direction {
+			if _, otherParent := ids(items[j]); otherParent == parent {
+				next := slices.Clone(items)
+				next[i], next[j] = next[j], next[i]
+				return next, true
+			}
+		}
+		break
+	}
+	return items, false
 }
 
 func (m model) updateForm(key tea.KeyMsg) (tea.Model, tea.Cmd) {
