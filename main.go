@@ -25,7 +25,7 @@ const (
 	keyringUser  = "vault-key"
 )
 
-var appVersion = "1.0.9"
+var appVersion = "1.0.10"
 
 type vaultFile struct {
 	Version    int    `json:"version"`
