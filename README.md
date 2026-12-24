@@ -9,7 +9,7 @@ iShell 是一个运行在现有终端中的全屏 Shell 会话管理器。它不
 - 全屏终端菜单，支持分组、会话创建、编辑、删除和排序。
 - 会话密码加密保存在本地 vault；SSH 与 Telnet 均可自动填写标准密码提示。
 - 支持可复用的远端初始化脚本；一个脚本可关联多个 session。
-- SSH 自动接受首次主机指纹，并拒绝已记录主机的指纹变更。
+- SSH 首次连接时自动记录指纹，指纹变更时可核对新指纹并一键更新、重连。
 - SSH 默认启用 60 秒保活；Telnet 使用 TCP 60 秒 keepalive。
 - 中文、英文界面。默认跟随系统语言，也可在设置中手动指定。
 - 可配置备份目录、自动备份间隔及最大保留份数。
@@ -112,7 +112,10 @@ vault 使用以下方式保护：
 
 - 默认端口为 `22`。
 - 默认追加 `ServerAliveInterval=60` 和 `ServerAliveCountMax=3`。
-- 使用 `StrictHostKeyChecking=accept-new`：首次连接自动写入正常的 `known_hosts`，主机指纹后续发生变化时会拒绝连接。
+- 首次连接使用 `StrictHostKeyChecking=accept-new`，由 OpenSSH 自动记录主机指纹。
+- 主机重装或更换密钥后，如果 OpenSSH 报告指纹变更，iShell 会显示主机名和新的 SHA256 指纹。请通过服务器控制台或管理员核对，确认一致后输入 `y` 并回车。iShell 会再次核对公钥，替换对应的旧记录，再用严格校验自动重连一次。直接回车取消，保留原记录。
+- 自动替换仅适用于直连主机在首个 `UserKnownHostsFile` 中的普通或哈希记录。跳板机、代理、系统级记录、通配符和证书授权记录需要手动核对处理。
+- Windows 下会在启动 SSH 前退出菜单并重置 Win32 输入模式，避免将按键事件发送给远端 shell。
 - 仍兼容 SSH key、ssh-agent、`~/.ssh/config` 与 SSH 别名。
 
 ### Telnet

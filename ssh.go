@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,7 +10,7 @@ import (
 )
 
 func (m model) sshArgs(value session) []string {
-	args := []string{"-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3"}
+	args := []string{"-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3", "-o", "FingerprintHash=sha256"}
 	script, hasScript := m.initScript(value.InitScriptID)
 	if hasScript {
 		args = append(args, "-tt")
@@ -56,5 +58,31 @@ func (m model) runSSH(value session) error {
 		return cmd.Run()
 	}
 
-	return run("accept-new", os.Stderr)
+	var log sshDiagnostics
+	err := run("accept-new", io.MultiWriter(os.Stderr, &log))
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 255 {
+		return err
+	}
+	change, ok := parseHostKeyChange(log.String())
+	if !ok {
+		return err
+	}
+	if !confirm(m.language(), fmt.Sprintf(m.tr("ssh_key_changed"), change.host, change.fingerprint)) {
+		return nil
+	}
+	if err := change.replace(args); err != nil {
+		return fmt.Errorf("%s%w", m.tr("ssh_key_failed"), err)
+	}
+	// Only retry once and require a matching key even if the file disappears.
+	return run("yes", os.Stderr)
+}
+
+// Keep only startup diagnostics. A long session can write arbitrary amounts of
+// data to stderr, which must still reach the terminal immediately.
+type sshDiagnostics struct{ bytes.Buffer }
+
+func (d *sshDiagnostics) Write(p []byte) (int, error) {
+	d.Buffer.Write(p[:min(len(p), (16<<10)-d.Len())])
+	return len(p), nil
 }
